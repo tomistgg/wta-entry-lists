@@ -505,6 +505,24 @@ test("canonical-key compatibility metadata is bounded and rejects cycles", async
     assert.equal((await f.call("stage", body)).status, 200);
 });
 
+test("tournament history survives a saved checkpoint and rejects cross-edition mappings", async t => {
+    const f = await setup(t), lease = await f.claim();
+    const identity = "wta:1176:2026:2026-11-09";
+    const history = { keys: { [identity]: "wta:1176:2026:angola-ladies-open-luanda-ang" }, regions: { [hash("metric")]: "ANG" } };
+    const source = { ...f.source, tournamentHistory: history };
+    const body = { ...lease, manifest: f.manifest(), sourceManifest: source, expectedBatches: 0, deltaHashes: [] };
+    source.tournamentHistory = { ...history, keys: { [identity]: "wta:1075:2026:wuhan" } };
+    assert.equal((await f.call("stage", body)).status, 400);
+    source.tournamentHistory = { ...history, regions: { [hash("metric")]: "é".repeat(65) } };
+    assert.equal((await f.call("stage", body)).status, 400);
+    source.tournamentHistory = history;
+    await f.preflight(lease, [], body.manifest, source);
+    assert.equal((await f.call("stage", body)).status, 200);
+    await f.upload(lease);
+    assert.equal((await f.call("commit", lease)).status, 200);
+    assert.deepEqual((await f.call("source")).data.manifest.tournamentHistory, history);
+});
+
 test("failed normalized changes remain unpublished and must be undone before a new provider job", async t => {
     const f = await setup(t), lease = await f.claim();
     const after = { player_key: "fixture:1", display_name: "Fixture Player", name_key: "fixture player", presentation_name: "",

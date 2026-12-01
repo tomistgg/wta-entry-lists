@@ -235,6 +235,18 @@ async function claim(db, env, now) {
         baseReleaseId: next.baseReleaseId, sourceManifest: source, repairing, nextCollectionAt: repairing ? gate.not_before : now + INTERVAL };
 }
 
+function validTournamentHistory(history) {
+    if (!object(history) || Object.keys(history).length !== 2 || !object(history.keys) || !object(history.regions)) return false;
+    const keys = Object.entries(history.keys), regions = Object.entries(history.regions);
+    return keys.length <= 1000 && regions.length <= 1000 && keys.every(([identity, stable]) => {
+        const match = /^(wta:[0-9]+:[0-9]{4}):([0-9]{4}-[0-9]{2}-[0-9]{2})$/.exec(identity);
+        return match && match[0] === identity && day(match[2]) && !match[2].startsWith("0000-") &&
+            typeof stable === "string" && stable.length <= 250 && stable.startsWith(match[1] + ":") &&
+            stable.length > match[1].length + 1 && !/[^a-z0-9-]/.test(stable.slice(match[1].length + 1));
+    }) && regions.every(([checksum, region]) => checksum.length === 64 && HASH.test(checksum) &&
+        typeof region === "string" && !/[\x00-\x1f\x7f]/.test(region) && new TextEncoder().encode(region).byteLength <= 128);
+}
+
 async function validateSource(manifest) {
     const inventoryVersion = manifest?.inventoryVersion === undefined ? 1 : manifest.inventoryVersion;
     const files = inventoryVersion === 2 ? ACTIVE_FILES : FILES;
@@ -246,6 +258,7 @@ async function validateSource(manifest) {
         manifest.matchHistorySince !== undefined && (!historyTimestamp(manifest.matchHistorySince) ||
             !historyTimestamp(manifest.capturedAt) || historyInstant(manifest.matchHistorySince) > historyInstant(manifest.capturedAt)) ||
         manifest.gitIdentityHash !== undefined && !HASH.test(manifest.gitIdentityHash) ||
+        manifest.tournamentHistory !== undefined && !validTournamentHistory(manifest.tournamentHistory) ||
         manifest.rankingAssets !== undefined && !validRankingAssetRef(manifest.rankingAssets) ||
         manifest.identityPatchRevision !== undefined && (!/^[a-f0-9]{40}$/.test(manifest.identityPatchRevision) ||
             manifest.identityPatchRevision !== manifest.sourceRevision) ||
