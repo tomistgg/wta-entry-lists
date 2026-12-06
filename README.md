@@ -12,7 +12,7 @@ A complete snapshot is saved before success is reported, with a global two-minut
 Other visitors and page reloads use that same saved update.
 
 A one-minute Cloudflare Cron Trigger advances unfinished jobs and starts an automatic refresh
-when the saved data is at least one hour old. It does not collect every tournament every minute.
+when the saved entry lists are due at 30 minutes.
 Failed requests preserve the previous complete snapshot. The page shows loading and unavailable
 states when it cannot initially obtain saved data, and keeps already displayed lists on a failure.
 The selected tournament and Main Draw, Qualifying, or Changes view survive refreshes when available.
@@ -39,16 +39,12 @@ for the shared WTA relay and Haute Cadence photo routes.
 ```powershell
 npm.cmd ci
 npm.cmd run check
-npm.cmd run deploy:worker:dry-run
-npm.cmd run deploy:worker
 ```
 
-Edit `cloudflare/worker-source.mjs` and its modules, then rebuild the standalone `cloudflare/worker.mjs`.
-Website releases and Worker deployments are separate. Publishing code changes still uses GitHub Pages;
-ordinary data updates only write to D1 and never create repository commits.
+WTARG owns the shared Worker and its [deployment commands](cloudflare/DEPLOY.md).
+This repository publishes the WTA Tracker website to GitHub Pages.
 
-Pull requests and pushes run the website and Worker checks automatically. The checks also reject a
-generated Worker that differs from its source modules. They do not deploy or update production data.
+Pull requests and pushes run the website checks automatically.
 
 For the local review sites, see [Local preview](cloudflare/SHARED_DATA.md#local-preview).
 The PDF library and country flags are bundled locally, including their license notices.

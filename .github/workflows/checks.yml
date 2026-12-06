@@ -1,4 +1,4 @@
-name: Check website and Worker
+name: Check website
 
 on:
   push:
@@ -28,7 +28,4 @@ jobs:
           cache: npm
           package-manager-cache: false
       - run: npm ci
-      - name: Build and test
-        run: npm run check
-      - name: Verify the committed Worker matches its sources
-        run: git diff --exit-code -- cloudflare/worker.mjs
+      - run: npm run check

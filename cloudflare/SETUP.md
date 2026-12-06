@@ -18,7 +18,7 @@ Use this assigned address for checks, rather than copying a placeholder subdomai
 3. Name the Worker `tennis-wta-api` and deploy the initial example. If asked for a
    Workers subdomain, choose one; it is the middle part of your `workers.dev` address.
 4. Open the Worker's code editor (**Edit code**). Replace the example with the entire contents
-   of `worker.mjs` from this directory. Do not paste `worker.test.mjs`.
+   of `cloudflare/worker/worker.mjs` from the [WTARG repository](https://github.com/tomistgg/tenis-fem-arg/tree/main/cloudflare/worker).
 5. The `ALLOWED_ORIGIN` constant is `https://tomistgg.github.io`. This covers both websites
    when they use that GitHub Pages hostname. Website paths are not part of an origin.
    If the websites use a different hostname, this value must be adjusted before integration.
@@ -32,7 +32,7 @@ Use this assigned address for checks, rather than copying a placeholder subdomai
 9. Supply the public Worker base URL for the website integration. No password, API token,
    GitHub token, custom domain, or additional storage binding is needed for this relay.
 
-When updating the code, paste the latest `worker.mjs` into **Edit code** and deploy again.
+For updates, follow [the shared Worker deployment guide](DEPLOY.md).
 Cloudflare supports `redirect: "manual"` here; `redirect: "error"` throws before contacting WTA.
 If the relay reports a connection failure after updating, inspect the Worker's logs for
 `WTA relay fetch failed:` and the underlying error. An upstream redirect is reported as a
