@@ -7,20 +7,6 @@ export const addDays = (date, days) => dateString(Date.parse(date) + days * DAY)
 export function monday(date) {
     return addDays(date, -((new Date(date).getUTCDay() + 6) % 7));
 }
-export function rankingDates(start, today) {
-    const weekend = [0, 6].includes(new Date(start).getUTCDay());
-    const main = addDays(monday(start), -7 * (weekend ? 3 : 4));
-    const qualifying = addDays(monday(start), -7 * (weekend ? 2 : 3));
-    const current = monday(today);
-    return {
-        main: main < current ? main : current, qualifying: qualifying < current ? qualifying : current,
-        mainAvailable: addDays(main, 4), qualAvailable: addDays(qualifying, 4),
-    };
-}
-export function slug(name) {
-    return name.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").trim()
-        .replace(/\s*#\s*/g, "-").replace(/[ ']/g, "-").replace(/[()]/g, "").toLowerCase();
-}
 const titleCase = value => String(value).toLowerCase().replace(/(^|[\s'-])\p{L}/gu, letter => letter.toUpperCase());
 
 function element(tag, className = "", text) {
