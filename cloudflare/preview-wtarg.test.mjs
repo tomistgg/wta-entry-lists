@@ -130,8 +130,9 @@ test("collector preview loads a private baseline, forwards authenticated bodies 
         assert.ok(progress.some(message => message.includes("1,000 normalized records")));
         const state = await (await fetch(base + "/wtarg/v1/status")).json();
         assert.equal(state.enabled, true);
-        assert.equal((await fetch(base + "/wtarg/v1/refresh", { method: "POST", headers: { Origin: base } })).status, 202);
-        assert.equal((await fetch(base + "/wtarg/v1/refresh", { method: "POST", headers: { Origin: "https://other.example" } })).status, 403);
+        const retired = await fetch(base + "/wtarg/v1/refresh", { method: "POST", headers: { Origin: "https://wtarg.com" } });
+        assert.equal(retired.status, 405);
+        assert.equal(retired.headers.get("Allow"), "GET, OPTIONS");
         const headers = { Authorization: "Bearer " + preview.collectorToken, "Content-Type": "application/json" };
         const claim = await fetch(base + "/wtarg/internal/v1/claim", { method: "POST", headers, body: "{}" });
         assert.equal(claim.status, 200); const claimed = await claim.json(); assert.ok(claimed.jobId);

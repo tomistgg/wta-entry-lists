@@ -7,6 +7,9 @@
   "workers_dev": true,
   "preview_urls": false,
   "keep_vars": true,
+  "vars": {
+    "WTARG_DAILY_WRITE_BUDGET": "80000"
+  },
   "d1_databases": [
     {
       "binding": "ENTRY_LISTS_DB",

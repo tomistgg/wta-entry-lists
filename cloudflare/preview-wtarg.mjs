@@ -246,8 +246,7 @@ export async function createWtargPreview({ release, site, port = 8766, collector
                     const origin = request.headers.origin;
                     const headers = new Headers();
                     for (const name of ["authorization", "content-type", "accept"]) if (request.headers[name]) headers.set(name, request.headers[name]);
-                    if (origin) headers.set("Origin", url.pathname === "/wtarg/v1/refresh" &&
-                        origin === `http://127.0.0.1:${server.address().port}` ? "https://wtarg.com" : origin);
+                    if (origin) headers.set("Origin", origin);
                     const body = await requestBody(request);
                     const result = await mf.dispatchFetch("https://local-preview.invalid" + url.pathname + url.search,
                         { method, headers, ...(!["GET", "HEAD"].includes(method) && body.length ? { body } : {}) });

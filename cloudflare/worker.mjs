@@ -2663,12 +2663,11 @@ async function requireWtargStorage(db, env, growth = 0) {
 var JOB = "wtarg:collector:global";
 var CONTROL = "wtarg:collector";
 var NO_ADMIN = "NOT EXISTS (SELECT 1 FROM wta_snapshots WHERE kind='wtarg:admin_lock' AND scope='global')";
-var COOLDOWN3 = 12e4;
 var INTERVAL = 2 * 60 * 60 * 1e3;
 var LEASE3 = 18e4;
 var BODY_LIMIT = 14e5;
 var PART_LIMIT = 1e6;
-var DEFAULT_COLLECTOR_WRITE_BUDGET = 6e4;
+var DEFAULT_COLLECTOR_WRITE_BUDGET = 8e4;
 var HASH2 = /^[a-f0-9]{64}$/;
 var JOB_ID = /^[a-f0-9-]{36}$/;
 var encoder4 = new TextEncoder();
@@ -2793,7 +2792,6 @@ async function immutablePut(db, kind, scope, value, body, now) {
 }
 function getWtargCollectorRoute(pathname) {
   if (pathname === "/wtarg/v1/status") return { operation: "status", method: "GET", public: true };
-  if (pathname === "/wtarg/v1/refresh") return { operation: "refresh", method: "POST", public: true };
   const match = /^\/wtarg\/internal\/v1\/(claim|heartbeat|preflight|storage|stage|part|delta|rollback|commit|finish|pace|wtn|wtn-page|gc|source(?:\/blobs\/([a-f0-9]{64}))?)$/.exec(pathname);
   if (!match) return null;
   return {
@@ -2895,34 +2893,22 @@ async function activeJob(db, body, now, allowRepair = false) {
   if (source?.sourceVersion !== state.baseSourceVersion) fail2("The saved collector source changed.", 409);
   return { row, state, source };
 }
-async function reserveWrites(db, body, count, env, now) {
+function collectorWriteBudget(env) {
   const limit = Number(env.WTARG_DAILY_WRITE_BUDGET || DEFAULT_COLLECTOR_WRITE_BUDGET);
-  if (!Number.isInteger(limit) || limit < 1e3 || limit > 6e4) fail2("Collector write budget is not configured safely.", 503);
+  if (!Number.isInteger(limit) || limit < 1e3 || limit > DEFAULT_COLLECTOR_WRITE_BUDGET) {
+    fail2("Collector write budget is not configured safely.", 503);
+  }
+  return limit;
+}
+function deltaWriteReservation(operations, batches) {
+  return operations * 12 + batches * 8;
+}
+async function reserveWrites(db, body, count, env, now, required = count) {
+  const limit = collectorWriteBudget(env);
   const scope = "write-budget:" + iso2(now).slice(0, 10);
   await db.prepare("INSERT OR IGNORE INTO wtarg_source_state(source,scope,payload_json) SELECT ?,?,? WHERE " + fence2).bind(CONTROL, scope, '{"reserved":0}', ...fenceValues2(body, now)).run();
-  const reserved = await db.prepare("UPDATE wtarg_source_state SET payload_json=json_set(payload_json,'$.reserved',COALESCE(json_extract(payload_json,'$.reserved'),0)+?) WHERE source=? AND scope=? AND COALESCE(json_extract(payload_json,'$.reserved'),0)+?<=? AND " + fence2 + " RETURNING payload_json").bind(count, CONTROL, scope, count, limit, ...fenceValues2(body, now)).first();
+  const reserved = await db.prepare("UPDATE wtarg_source_state SET payload_json=json_set(payload_json,'$.reserved',COALESCE(json_extract(payload_json,'$.reserved'),0)+?) WHERE source=? AND scope=? AND COALESCE(json_extract(payload_json,'$.reserved'),0)+?<=? AND " + fence2 + " RETURNING payload_json").bind(count, CONTROL, scope, required, limit, ...fenceValues2(body, now)).first();
   if (!reserved) fail2("The collector's daily write reserve is exhausted; saved data was kept.", 429);
-}
-async function requestRefresh(db, env, now) {
-  if (!(await statusState(db, env, now)).enabled) fail2("Collector refresh is not enabled or its approved baseline is missing.", 503);
-  await initialize(db);
-  const row = await jobRow(db), state = parsed(row) || {};
-  if ((state.nextRefreshAt || 0) > now) return { status: 429, state: await statusState(db, env, now) };
-  if (row.status === "running" && row.lease_until > now || row.status === "queued" && state.jobId) {
-    await db.prepare("UPDATE wtarg_jobs SET payload_json=json_set(payload_json,'$.nextRefreshAt',?) WHERE job_key=? AND COALESCE(json_extract(payload_json,'$.nextRefreshAt'),0)<=? AND " + NO_ADMIN).bind(now + COOLDOWN3, JOB, now).run();
-    return { status: 202, state: await statusState(db, env, now) };
-  }
-  const pending = await journalState(db, state.jobId);
-  const keepOld = pending.remaining > 0;
-  const next = {
-    ...keepOld ? state : {},
-    jobId: keepOld ? state.jobId : crypto.randomUUID(),
-    phase: "queued",
-    progress: keepOld ? "Waiting to restore the previous interrupted update." : "Queued for the scheduled collector.",
-    nextRefreshAt: now + COOLDOWN3
-  };
-  await db.prepare("UPDATE wtarg_jobs SET status='queued',due_at=?,payload_json=?,error=NULL WHERE job_key=? AND payload_json=? AND lease_until<=? AND " + NO_ADMIN).bind(now, json2(next), JOB, row.payload_json, now).run();
-  return { status: 202, state: await statusState(db, env, now) };
 }
 async function claim(db, env, now) {
   if (!(await statusState(db, env, now)).enabled) fail2("An approved source checkpoint and enabled collector are required.", 409);
@@ -2945,7 +2931,6 @@ async function claim(db, env, now) {
     jobId,
     phase: "collecting",
     progress: "Starting the scheduled collector.",
-    nextRefreshAt: old.nextRefreshAt || 0,
     baseSourceVersion: source.sourceVersion,
     baseCheckpointId: parsed(sourcePointer)?.checkpointId || source.sourceVersion,
     baseReleaseId: parsed(current)?.releaseId || null
@@ -3069,9 +3054,10 @@ async function storageProjection(db, manifest, sourceManifest, budget) {
   }
   const receipts = parts.length ? await db.prepare("SELECT r.scope,length(CAST(p.payload_json AS BLOB)) AS stored_bytes,length(CAST(r.payload_json AS BLOB)) AS meta_bytes FROM wta_snapshots r LEFT JOIN wta_snapshots p ON p.kind='wtarg:read_part' AND p.scope=r.scope WHERE r.kind='wtarg:read_part_meta' AND r.scope IN (SELECT json_extract(value,'$.scope') FROM json_each(?))").bind(json2(parts)).all() : { results: [] };
   const knownParts = new Map(receipts.results.map((row) => [row.scope, row]));
-  let publicBytes = 0, publicRows = 0;
+  let publicBytes = 0, publicRows = 0, publicUploads = 0;
   for (const part of parts) {
     const receipt = knownParts.get(part.scope);
+    if (!receipt?.stored_bytes || !receipt?.meta_bytes) publicUploads++;
     if (!receipt?.stored_bytes) {
       publicBytes += part.storedBytes ?? 6 * part.bytes + 11;
       publicRows++;
@@ -3085,11 +3071,13 @@ async function storageProjection(db, manifest, sourceManifest, budget) {
   const metadataGrowthBytes = storageCharge((payloadBytes(manifest) + payloadBytes(sourceManifest) + payloadBytes(budget)) * 3, 12);
   const sourceGrowthBytes = storageCharge(sourceBytes, sourceRows);
   const publicGrowthBytes = storageCharge(publicBytes, publicRows);
+  const reservedWrites = 20 + deltaWriteReservation(budget.operations, budget.batches) + sourceRows * 2 + publicUploads * 4;
   return {
     sourceGrowthBytes,
     publicGrowthBytes,
     normalizedGrowthBytes,
     metadataGrowthBytes,
+    reservedWrites,
     projectedGrowthBytes: sourceGrowthBytes + publicGrowthBytes + normalizedGrowthBytes + metadataGrowthBytes
   };
 }
@@ -3112,7 +3100,7 @@ async function preflight(db, env, body, now) {
   if ((await deltaSummary(db, body.jobId)).batches) fail2("Recover pending normalized changes before preparing another plan.", 409);
   const projection = await storageProjection(db, body.manifest, sourceManifest, budget);
   const capacity = await requireWtargStorage(db, env, projection.projectedGrowthBytes);
-  await reserveWrites(db, body, 4, env, now);
+  await reserveWrites(db, body, 4, env, now, projection.reservedWrites);
   await immutablePut(db, "wtarg:collector_preflight", body.jobId, { ...core, projection: { ...projection, ...capacity } }, body, now);
   return { approved: true, ...projection, ...capacity };
 }
@@ -3379,8 +3367,7 @@ async function commit(db, env, body, now) {
     ...state,
     phase: outcome === "degraded" ? "partial" : "complete",
     progress: outcome === "degraded" ? "Saved data was updated with warnings; some sources may be older." : "Saved data was updated.",
-    previousReleaseId: state.baseReleaseId,
-    nextRefreshAt: Math.max(state.nextRefreshAt || 0, now + COOLDOWN3)
+    previousReleaseId: state.baseReleaseId
   };
   const guardScope = body.jobId;
   const guard = db.prepare("INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) VALUES('wtarg:publish_guard',?,CASE WHEN " + fence2 + " AND EXISTS (SELECT 1 FROM wta_snapshots WHERE kind='wtarg:source_current' AND scope='global' AND json_extract(payload_json,'$.sourceVersion')=? AND COALESCE(json_extract(payload_json,'$.checkpointId'),json_extract(payload_json,'$.sourceVersion'))=?) THEN '{}' ELSE '[' END,?,NULL)").bind(
@@ -3566,8 +3553,7 @@ async function garbageCollect(db, env, body, now) {
     row?.lease_until ?? null,
     ...pointerGuards.flatMap(([kind, scope, saved]) => [kind, scope, saved?.payload_json || null])
   ];
-  const budgetLimit = Number(env.WTARG_DAILY_WRITE_BUDGET || DEFAULT_COLLECTOR_WRITE_BUDGET);
-  if (!Number.isInteger(budgetLimit) || budgetLimit < 1e3 || budgetLimit > 6e4) fail2("Collector write budget is not configured safely.", 503);
+  const budgetLimit = collectorWriteBudget(env);
   const budgetScope = "write-budget:" + iso2(now).slice(0, 10);
   const oldBudget = await db.prepare("SELECT payload_json FROM wtarg_source_state WHERE source=? AND scope=?").bind(CONTROL, budgetScope).first();
   const reserved = parsed(oldBudget)?.reserved || 0;
@@ -3606,17 +3592,6 @@ async function wtargCollectorResponse(request, env, headers = {}, now = Date.now
     if (request.method === "POST" && await snapshot(db, "wtarg:admin_lock")) {
       fail2("WTARG migration maintenance is active. Saved data remains available.", 409);
     }
-    if (route.operation === "refresh") {
-      if (!["https://wtarg.com", "https://www.wtarg.com", "https://tomistgg.github.io"].includes(request.headers.get("Origin"))) fail2("Website origin is required for refresh.", 403);
-      if (request.body) {
-        const reader = request.body.getReader();
-        const first = await reader.read();
-        await reader.cancel();
-        if (!first.done && first.value?.byteLength) fail2("Refresh accepts an empty request only.");
-      }
-      const result = await requestRefresh(db, env, now);
-      return reply(result.state, result.status);
-    }
     if (route.operation === "storage") return reply(await wtargStorage(db, env));
     if (route.operation === "source" && request.method === "GET") return reply(await privateSource(db, env, route, request));
     const body = await readBody(request);
@@ -3640,7 +3615,7 @@ async function wtargCollectorResponse(request, env, headers = {}, now = Date.now
           fail2("Normalized changes exceed the approved operation or byte allowance.", 409);
         }
         await requireWtargStorage(db, env, Math.ceil(operationBytes * 1.5) + body.operations.length * 8192);
-        await reserveWrites(db, body, body.operations.length * 12 + 8, env, now);
+        await reserveWrites(db, body, deltaWriteReservation(body.operations.length, 1), env, now);
       }
       return reply({ ...await applyDelta(db, body, now, plan.deltaBudget), operationsHash: await hash3(JSON.stringify(body.operations)) });
     }

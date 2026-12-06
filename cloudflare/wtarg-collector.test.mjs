@@ -35,7 +35,7 @@ test("the default daily reserve can cover insertion and retirement of one measur
     const batches = Math.ceil(operations / 8);
     const reservedWithRollback = operations * 12 + batches * 8;
     assert.ok(reservedWithRollback < DEFAULT_COLLECTOR_WRITE_BUDGET);
-    assert.ok(DEFAULT_COLLECTOR_WRITE_BUDGET <= 60000);
+    assert.ok(DEFAULT_COLLECTOR_WRITE_BUDGET <= 80000);
 });
 
 async function setup(t) {
@@ -166,7 +166,7 @@ async function rankingAssetsFixture(f) {
     return { source, manifest, texts, bundle, reference, packed, part, state };
 }
 
-test("public status is read-only, setup-gated, and refresh cannot accept client data", async t => {
+test("public status is read-only and visitors cannot queue collection", async t => {
     const f = await setup(t);
     const before = await f.db.prepare("SELECT count(*) AS count FROM wtarg_jobs").first();
     const state = await f.call("/wtarg/v1/status");
@@ -174,10 +174,10 @@ test("public status is read-only, setup-gated, and refresh cannot accept client 
     assert.equal((await f.db.prepare("SELECT count(*) AS count FROM wtarg_jobs").first()).count, before.count);
     f.env.WTARG_COLLECTION_ENABLED = "false";
     assert.equal((await f.call("/wtarg/v1/status")).data.enabled, false);
-    assert.equal((await f.call("/wtarg/v1/refresh", undefined, now, { method: "POST", headers: { Origin: "https://wtarg.com" } })).status, 503);
     f.env.WTARG_COLLECTION_ENABLED = "true";
-    assert.equal((await f.call("/wtarg/v1/refresh", {}, now, { headers: { Origin: "https://wtarg.com" } })).status, 400);
-    assert.equal((await f.call("/wtarg/v1/refresh", undefined, now, { method: "POST" })).status, 403);
+    const retired = await f.call("/wtarg/v1/refresh", undefined, now, { method: "POST", headers: { Origin: "https://wtarg.com" } });
+    assert.equal(retired.status, 404);
+    assert.equal((await f.db.prepare("SELECT count(*) AS count FROM wtarg_jobs").first()).count, before.count);
     await f.db.prepare("DELETE FROM wta_snapshots WHERE kind='wtarg:source_current'").run();
     assert.equal((await f.call("/wtarg/v1/status")).data.enabled, false);
 });
@@ -193,51 +193,18 @@ test("private routes authenticate before reading bodies and reject browser crede
     assert.equal((await f.call("claim", {}, now, { headers: { "Content-Type": "text/plain" } })).status, 415);
 });
 
-test("visitors share a queue/cooldown and scheduled claims enforce a two-hour provider-start interval", async t => {
+test("scheduled claims adopt a legacy queue and enforce a two-hour provider-start interval", async t => {
     const f = await setup(t);
-    const refresh = () => f.call("/wtarg/v1/refresh", undefined, now, { method: "POST", headers: { Origin: "https://wtarg.com" } });
-    const queued = await refresh(); assert.equal(queued.status, 202);
-    assert.equal(queued.data.state, "queued");
-    const repeated = await refresh(); assert.equal(repeated.status, 429); assert.equal(repeated.data.jobId, queued.data.jobId);
-    const lease = await f.claim(); assert.equal(lease.jobId, queued.data.jobId); assert.equal(lease.repairing, false);
+    const jobId = crypto.randomUUID();
+    await f.db.prepare("INSERT INTO wtarg_jobs(job_key,source,kind,scope,status,payload_json) VALUES(?,?,?,?,?,?)")
+        .bind(JOB, "wtarg", "collector_cycle", "global", "queued", json({ jobId, phase: "queued" })).run();
+    const lease = await f.claim(); assert.equal(lease.jobId, jobId); assert.equal(lease.repairing, false);
     assert.equal((await f.claim(now + 1000)).jobId, null);
     const heartbeat = await f.call("heartbeat", { ...lease, state: "collecting", progress: "Checking scheduled events" }, now + 30000);
     assert.equal(heartbeat.data.leaseUntil, now + 210000);
-    const joined = await f.call("/wtarg/v1/refresh", undefined, now + 120001, { method: "POST", headers: { Origin: "https://wtarg.com" } });
-    assert.equal(joined.status, 202); assert.equal(joined.data.jobId, lease.jobId);
-    assert.equal(joined.data.nextRefreshAt, now + 240001);
     assert.equal((await f.call("finish", { ...lease, state: "failed" }, now + 130000)).status, 200);
     assert.equal((await f.claim(now + 2 * 60 * 60 * 1000 - 1)).jobId, null);
     assert.notEqual((await f.claim(now + 2 * 60 * 60 * 1000)).jobId, lease.jobId);
-});
-
-test("a heartbeat does not overwrite a visitor cooldown changed after its lease read", async t => {
-    const f = await setup(t), lease = await f.claim();
-    const db = f.db; let raced = false;
-    f.env.ENTRY_LISTS_DB = {
-        prepare(sql) {
-            const statement = db.prepare(sql);
-            if (!sql.startsWith("UPDATE wtarg_jobs SET lease_until=")) return statement;
-            return { bind(...values) {
-                const bound = statement.bind(...values);
-                return { async first() {
-                    if (!raced) {
-                        raced = true;
-                        const join = await f.call("/wtarg/v1/refresh", undefined, now + 121000,
-                            { method: "POST", headers: { Origin: "https://wtarg.com" } });
-                        assert.equal(join.status, 202);
-                    }
-                    return bound.first();
-                } };
-            } };
-        },
-        batch(statements) { return db.batch(statements); },
-    };
-    const response = await f.call("heartbeat", { ...lease, state: "collecting", progress: "Checking entries" }, now + 121000);
-    assert.equal(response.status, 200); assert.equal(raced, true);
-    const state = (await f.call("/wtarg/v1/status", undefined, now + 121000)).data;
-    assert.equal(state.nextRefreshAt, now + 241000);
-    assert.equal(state.progress, "Checking entries");
 });
 
 test("provider pacing is durable across request classes and stale workers cannot reserve calls", async t => {
@@ -567,6 +534,27 @@ test("independent profile checkpoints concern singles only and survive a failed 
     assert.equal(restored.data.manifest.sourceVersion, f.source.sourceVersion);
 });
 
+test("preflight leaves the saved release intact when the full update exceeds today's remaining reserve", async t => {
+    const f = await setup(t);
+    const nearMidnight = Date.parse("2026-11-14T23:59:59Z");
+    const lease = await f.claim(nearMidnight);
+    const reserved = 59902;
+    await f.db.prepare("INSERT INTO wtarg_source_state(source,scope,payload_json) VALUES('wtarg:collector',?,?) " +
+        "ON CONFLICT(source,scope) DO UPDATE SET payload_json=excluded.payload_json")
+        .bind("write-budget:2026-11-14", json({ reserved })).run();
+    const body = { ...lease, manifest: f.manifest(), sourceManifest: f.source,
+        deltaBudget: { operations: 5687, batches: 711, bytes: 1000000 } };
+    const refused = await f.call("preflight", body, nearMidnight);
+    assert.equal(refused.status, 429);
+    assert.match(refused.data.error, /daily write reserve/);
+    assert.equal(await f.db.prepare("SELECT 1 FROM wta_snapshots WHERE kind='wtarg:collector_preflight' AND scope=?")
+        .bind(lease.jobId).first(), null);
+    assert.equal((await f.call("/wtarg/v1/status", undefined, nearMidnight)).data.currentReleaseId, oldId);
+    const accepted = await f.call("preflight", body, nearMidnight + 1000);
+    assert.equal(accepted.status, 200, json(accepted.data));
+    assert.equal(accepted.data.reservedWrites, 73932 + 20 + 4 * Object.keys(f.texts).length);
+});
+
 test("write budget exhaustion keeps the old accepted version and does not prevent prepaid rollback", async t => {
     const f = await setup(t), lease = await f.claim();
     const after = { player_key: "fixture:budget", display_name: "Budget Fixture", name_key: "budget fixture", presentation_name: "",
@@ -769,8 +757,6 @@ test("administrative maintenance preserves public reads and refuses collector mu
         const response = await f.call(operation, {});
         assert.equal(response.status, 409, operation); assert.match(response.data.error, /maintenance/);
     }
-    const refresh = await f.call("/wtarg/v1/refresh", {}, now, { headers: { Origin: "https://wtarg.com" } });
-    assert.equal(refresh.status, 409);
     assert.deepEqual((await f.db.prepare("SELECT kind,scope,payload_json FROM wta_snapshots ORDER BY kind,scope").all()).results, before);
 });
 
