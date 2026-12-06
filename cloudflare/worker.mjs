@@ -2910,8 +2910,9 @@ async function reserveWrites(db, body, count, env, now, required = count) {
   const reserved = await db.prepare("UPDATE wtarg_source_state SET payload_json=json_set(payload_json,'$.reserved',COALESCE(json_extract(payload_json,'$.reserved'),0)+?) WHERE source=? AND scope=? AND COALESCE(json_extract(payload_json,'$.reserved'),0)+?<=? AND " + fence2 + " RETURNING payload_json").bind(count, CONTROL, scope, required, limit, ...fenceValues2(body, now)).first();
   if (!reserved) fail2("The collector's daily write reserve is exhausted; saved data was kept.", 429);
 }
-async function claim(db, env, now) {
+async function claim(db, env, body, now) {
   if (!(await statusState(db, env, now)).enabled) fail2("An approved source checkpoint and enabled collector are required.", 409);
+  if (body.websiteOnly !== void 0 && typeof body.websiteOnly !== "boolean") fail2("Invalid collection purpose.");
   await initialize(db);
   const [row, gate, source, current, sourcePointer] = await Promise.all([
     jobRow(db),
@@ -2924,20 +2925,24 @@ async function claim(db, env, now) {
   if (row.lease_until > now) return { jobId: null, nextCollectionAt: gate.not_before, sourceManifest: null };
   const pending = await journalState(db, old.jobId);
   const repairing = pending.remaining > 0;
-  if (!repairing && gate.not_before > now) return { jobId: null, nextCollectionAt: gate.not_before, sourceManifest: null };
+  const startsProviderWork = !repairing && !body.websiteOnly;
+  if (startsProviderWork && gate.not_before > now) {
+    return { jobId: null, nextCollectionAt: gate.not_before, sourceManifest: null };
+  }
   const jobId = repairing ? old.jobId : row.status === "queued" && old.jobId ? old.jobId : crypto.randomUUID();
   const token = crypto.randomUUID();
   const next = repairing ? { ...old, phase: "repairing", progress: "Restoring an interrupted normalized update." } : {
     jobId,
     phase: "collecting",
-    progress: "Starting the scheduled collector.",
+    progress: body.websiteOnly ? "Starting the website publication." : "Starting the scheduled collector.",
+    ...body.websiteOnly ? { websiteOnly: true } : {},
     baseSourceVersion: source.sourceVersion,
     baseCheckpointId: parsed(sourcePointer)?.checkpointId || source.sourceVersion,
     baseReleaseId: parsed(current)?.releaseId || null
   };
-  const sourceGuard = repairing ? "1" : "EXISTS (SELECT 1 FROM wtarg_source_state WHERE source='wtarg:collector' AND scope='global' AND not_before<=?)";
-  const statements = [db.prepare("UPDATE wtarg_jobs SET status='running',lease_token=?,lease_until=?,job_expires_at=?,attempt_count=attempt_count+1,payload_json=?,error=NULL WHERE job_key=? AND payload_json=? AND lease_until<=? AND " + sourceGuard + " AND " + NO_ADMIN).bind(token, now + LEASE3, now + INTERVAL, json2(next), JOB, row.payload_json, now, ...repairing ? [] : [now])];
-  if (!repairing) statements.push(db.prepare("UPDATE wtarg_source_state SET not_before=?,last_checked_at=? WHERE source=? AND scope='global' AND EXISTS(SELECT 1 FROM wtarg_jobs WHERE job_key=? AND lease_token=?) AND " + NO_ADMIN).bind(now + INTERVAL, iso2(now), CONTROL, JOB, token));
+  const sourceGuard = startsProviderWork ? "EXISTS (SELECT 1 FROM wtarg_source_state WHERE source='wtarg:collector' AND scope='global' AND not_before<=?)" : "1";
+  const statements = [db.prepare("UPDATE wtarg_jobs SET status='running',lease_token=?,lease_until=?,job_expires_at=?,attempt_count=attempt_count+1,payload_json=?,error=NULL WHERE job_key=? AND payload_json=? AND lease_until<=? AND " + sourceGuard + " AND " + NO_ADMIN).bind(token, now + LEASE3, now + INTERVAL, json2(next), JOB, row.payload_json, now, ...startsProviderWork ? [now] : [])];
+  if (startsProviderWork) statements.push(db.prepare("UPDATE wtarg_source_state SET not_before=?,last_checked_at=? WHERE source=? AND scope='global' AND EXISTS(SELECT 1 FROM wtarg_jobs WHERE job_key=? AND lease_token=?) AND " + NO_ADMIN).bind(now + INTERVAL, iso2(now), CONTROL, JOB, token));
   await db.batch(statements);
   const claimed = await jobRow(db);
   if (claimed.lease_token !== token) return { jobId: null, nextCollectionAt: (await gateRow(db)).not_before, sourceManifest: null };
@@ -2949,7 +2954,7 @@ async function claim(db, env, now) {
     baseReleaseId: next.baseReleaseId,
     sourceManifest: source,
     repairing,
-    nextCollectionAt: repairing ? gate.not_before : now + INTERVAL
+    nextCollectionAt: startsProviderWork ? now + INTERVAL : gate.not_before
   };
 }
 function validTournamentHistory(history) {
@@ -3184,7 +3189,8 @@ async function uploadBlob(db, env, body, blobId, now) {
   return { saved: true };
 }
 async function pace(db, body, now) {
-  await activeJob(db, body, now);
+  const { state } = await activeJob(db, body, now);
+  if (state.websiteOnly) fail2("A website publication cannot request provider access.", 409);
   if (!["itf", "wta"].includes(body.provider) || !["api", "profile", "browser"].includes(body.kind)) fail2("Unknown provider pacing class.");
   const interval = body.provider === "wta" ? 1e3 : body.kind === "profile" ? 2e3 : 13e3;
   const source = "wtarg:pace", scope = body.provider;
@@ -3595,7 +3601,7 @@ async function wtargCollectorResponse(request, env, headers = {}, now = Date.now
     if (route.operation === "storage") return reply(await wtargStorage(db, env));
     if (route.operation === "source" && request.method === "GET") return reply(await privateSource(db, env, route, request));
     const body = await readBody(request);
-    if (route.operation === "claim") return reply(await claim(db, env, now));
+    if (route.operation === "claim") return reply(await claim(db, env, body, now));
     if (route.operation === "heartbeat") return reply(await heartbeat(db, body, now));
     if (route.operation === "preflight") return reply(await preflight(db, env, body, now));
     if (route.operation === "stage") return reply(await stage(db, env, body, now));

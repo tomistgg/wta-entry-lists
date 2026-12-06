@@ -207,6 +207,25 @@ test("scheduled claims adopt a legacy queue and enforce a two-hour provider-star
     assert.notEqual((await f.claim(now + 2 * 60 * 60 * 1000)).jobId, lease.jobId);
 });
 
+test("a website-only publication keeps the provider schedule and cannot reserve a provider call", async t => {
+    const f = await setup(t), earlier = await f.claim();
+    assert.equal((await f.call("claim", { websiteOnly: true }, now + 500)).data.jobId, null);
+    await f.call("finish", { ...earlier, state: "failed" }, now + 1000);
+    const time = now + 2000;
+    const result = await f.call("claim", { websiteOnly: true }, time);
+    assert.equal(result.status, 200);
+    const lease = result.data;
+    assert.ok(lease.jobId);
+    assert.equal(lease.nextCollectionAt, earlier.nextCollectionAt);
+    assert.equal((await f.call("pace", { ...lease, provider: "itf", kind: "api" }, time)).status, 409);
+    await f.cleanup(time);
+    const release = await f.stage(lease, [], f.texts, f.source, time);
+    await f.upload(lease, f.texts, time);
+    assert.equal((await f.call("commit", { ...lease, outcome: "success" }, time)).status, 200);
+    assert.equal((await f.call("/wtarg/v1/status", undefined, time)).data.currentReleaseId, release.releaseId);
+    assert.equal((await f.call("claim", {}, time + 1)).data.jobId, null);
+});
+
 test("provider pacing is durable across request classes and stale workers cannot reserve calls", async t => {
     const f = await setup(t), lease = await f.claim();
     assert.equal((await f.call("pace", { ...lease, provider: "itf", kind: "profile" })).data.granted, true);
