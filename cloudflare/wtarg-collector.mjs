@@ -840,9 +840,9 @@ async function garbageCollect(db, env, body, now) {
             db.prepare("INSERT INTO wtarg_source_state(source,scope,payload_json) VALUES(?,?,?) " +
                 "ON CONFLICT(source,scope) DO UPDATE SET payload_json=excluded.payload_json")
                 .bind(CONTROL, budgetScope, json({ reserved: reserved + charge })),
-            db.prepare("DELETE FROM wta_snapshots WHERE EXISTS(SELECT 1 FROM json_each(?) d " +
-                "WHERE wta_snapshots.kind=json_extract(d.value,'$.kind') AND wta_snapshots.scope=json_extract(d.value,'$.scope') " +
-                "AND wta_snapshots.fetched_at=json_extract(d.value,'$.fetched_at'))").bind(json(deletions)),
+            db.prepare("DELETE FROM wta_snapshots WHERE (kind,scope,fetched_at) IN (" +
+                "SELECT json_extract(value,'$.kind'),json_extract(value,'$.scope'),json_extract(value,'$.fetched_at') " +
+                "FROM json_each(?))").bind(json(deletions)),
             db.prepare("INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at,expires_at) " +
                 "VALUES('wtarg:collector_gc','global',?,?,NULL) ON CONFLICT(kind,scope) DO UPDATE SET " +
                 "payload_json=excluded.payload_json,fetched_at=excluded.fetched_at").bind(json(marker), iso(now)),

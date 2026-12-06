@@ -822,11 +822,24 @@ test("repeated failed stages do not accumulate uploads and fifty-row cleanup sta
     }
     for (let index = 0; index < 50; index++) await f.save("wtarg:source_blob", hash(`unaccepted-${index}`),
         { bytes: 1, base64: "AA==", sha256: hash(`unaccepted-${index}`) });
+    await f.db.prepare("WITH RECURSIVE scopes(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM scopes WHERE n<2000) " +
+        "INSERT INTO wta_snapshots(kind,scope,payload_json,fetched_at) " +
+        "SELECT 'calendar', 'unrelated-' || n, '{}', ? FROM scopes").bind(new Date(now).toISOString()).run();
     let queries = 0;
-    f.env.ENTRY_LISTS_DB = { prepare(sql) { queries++; return f.db.prepare(sql); }, batch(statements) { return f.db.batch(statements); } };
+    let rowsRead;
+    f.env.ENTRY_LISTS_DB = {
+        prepare(sql) { queries++; return f.db.prepare(sql); },
+        async batch(statements) {
+            const results = await f.db.batch(statements);
+            rowsRead = results[2].meta.rows_read;
+            return results;
+        },
+    };
     const cleanup = await f.call("gc", { limit: 50 }, now + 5 * 60 * 60 * 1000);
     assert.equal(cleanup.status, 200, json(cleanup.data)); assert.equal(cleanup.data.deleted, 50);
     assert.ok(queries <= 50, `cleanup prepared ${queries} queries`);
+    assert.ok(rowsRead <= 300, `cleanup delete read ${rowsRead} rows for 50 candidates`);
+    assert.equal((await f.db.prepare("SELECT count(*) AS count FROM wta_snapshots WHERE kind='calendar'").first()).count, 2000);
     assert.ok(await f.db.prepare("SELECT payload_json FROM wta_snapshots WHERE kind='wtarg:source_blob' AND scope=?").bind(f.part.sha256).first());
 });
 
