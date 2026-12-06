@@ -38,15 +38,11 @@ for the shared WTA relay and Haute Cadence photo routes.
 
 ```powershell
 npm.cmd ci
-npm.cmd run build:worker
 npm.cmd run test:entries
-npm.cmd run deploy:worker:dry-run
-npm.cmd run deploy:worker
 ```
 
-Edit `cloudflare/worker-source.mjs` and its modules, then rebuild the standalone `cloudflare/worker.mjs`.
-Website releases and Worker deployments are separate. Publishing code changes still uses GitHub Pages;
-ordinary data updates only write to D1 and never create repository commits.
+WTARG owns the shared Worker and its [deployment commands](cloudflare/DEPLOY.md).
+This repository publishes the WTA Tracker website to GitHub Pages.
 
 The shared-data backend for Haute Cadence is deployed. Its read/refresh
 routes, jobs, and shared-cache behavior are documented in [SHARED_DATA.md](cloudflare/SHARED_DATA.md).
