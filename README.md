@@ -12,7 +12,7 @@ A complete snapshot is saved before success is reported, with a global two-minut
 Other visitors and page reloads use that same saved update.
 
 A one-minute Cloudflare Cron Trigger advances unfinished jobs and starts an automatic refresh
-when the saved data is at least 30 minutes old. It does not collect every tournament every minute.
+when the saved entry lists are due at 30 minutes.
 Failed requests preserve the previous complete snapshot. The page shows loading and unavailable
 states when it cannot initially obtain saved data, and keeps already displayed lists on a failure.
 The selected tournament and Main Draw, Qualifying, or Changes view survive refreshes when available.
@@ -20,7 +20,7 @@ The selected tournament and Main Draw, Qualifying, or Changes view survive refre
 Each successful refresh compares WTA player IDs and records additions/removals separately for each
 draw. The first observed list establishes its baseline; ranking and spelling changes do not create
 entry events. Missing lists do not imply mass withdrawals. If WTA publishes qualifying while removing
-the main draw, the previous main draw is retained with an explanatory notice.
+the main draw, the previous main draw is retained.
 
 Only tournaments in the displayed upcoming four-week window are retained. Their entry lists, Changes,
 and comparison baselines are deleted when they leave that view; no permanent archive is maintained.
@@ -38,11 +38,16 @@ for the shared WTA relay and Haute Cadence photo routes.
 
 ```powershell
 npm.cmd ci
-npm.cmd run test:entries
+npm.cmd run check
 ```
 
 WTARG owns the shared Worker and its [deployment commands](cloudflare/DEPLOY.md).
 This repository publishes the WTA Tracker website to GitHub Pages.
+
+Pull requests and pushes run the website checks automatically.
+
+For the local review sites, see [Local preview](cloudflare/SHARED_DATA.md#local-preview).
+The PDF library and country flags are bundled locally, including their license notices.
 
 The shared-data backend for Haute Cadence is deployed. Its read/refresh
 routes, jobs, and shared-cache behavior are documented in [SHARED_DATA.md](cloudflare/SHARED_DATA.md).

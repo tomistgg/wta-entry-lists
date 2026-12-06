@@ -2,6 +2,9 @@
   "name": "wta-entry-lists",
   "private": true,
   "scripts": {
-    "test:entries": "node --test tests/*.test.mjs"
+    "test:entries": "node --test tests/*.test.mjs",
+    "check": "npm run test:entries",
+    "preview:backend": "npm --prefix ../tenis-fem-arg/cloudflare/worker run preview:backend",
+    "preview:site": "node cloudflare/serve-local.mjs"
   }
 }
