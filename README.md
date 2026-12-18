@@ -2,7 +2,9 @@
 
 Cloudflare is the website's only data updater. GitHub Pages hosts the permanent `index.html`
 shell, styles, fonts, images, and JavaScript. Opening the site loads the saved tournament menu,
-Main Draw and Qualifying lists, deadline-week singles rankings, and Changes from Cloudflare D1.
+Main Draw and Qualifying lists, singles entry rankings, and Changes from Cloudflare D1.
+Starting with the 2027 season, tournaments through the Australian Open use the ranking
+published after the previous WTA Finals for both draws. Later events use their entry-deadline rankings.
 There is no Python scraper, scheduled GitHub data workflow, or generated tournament HTML.
 
 The menu's **Refresh** button asks `https://tennis-wta-api.schiter-tomas.workers.dev` to fetch
