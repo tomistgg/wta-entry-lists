@@ -19,6 +19,8 @@ A one-minute Cloudflare Cron Trigger advances unfinished jobs and starts an auto
 when the saved entry lists are due at 30 minutes.
 Failed requests preserve the previous complete snapshot. The page shows loading and unavailable
 states when it cannot initially obtain saved data, and keeps already displayed lists on a failure.
+If the Worker is unreachable, the site can show the latest entry-list backup published with WTARG.
+That copy is dated and only displays tournaments still in the upcoming window.
 The selected tournament and Main Draw, Qualifying, or Changes view survive refreshes when available.
 
 Each successful refresh compares WTA player IDs and records additions/removals separately for each

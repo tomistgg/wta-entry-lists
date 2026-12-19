@@ -28,7 +28,7 @@ function panel(id, view = "main") {
     return { id, style: { display: "block" }, querySelector: key => views.get(key) || { id, selector: key }, views };
 }
 
-function tab(handler, { view = null, loadModule } = {}) {
+function tab(handler, { view = null, loadModule, loadBackup = () => new Response(null, { status: 503 }) } = {}) {
     let now = referenceTime;
     let panels = view ? [panel(example.id, view)] : [];
     let buttons = [];
@@ -72,6 +72,10 @@ function tab(handler, { view = null, loadModule } = {}) {
         },
         fetch: async (url, options) => {
             requests.push({ url, options });
+            if (url === "https://wtarg.com/data/wta-entry-lists.json") {
+                assert.equal(options.method, "GET");
+                return loadBackup();
+            }
             assert.equal(new URL(url).searchParams.get("history"), "1", "the current client requests imported history");
             assert.equal(options.body, undefined, "the client must never submit its own player data");
             return handler(options.method, requests.length);
@@ -201,6 +205,37 @@ test("saved entry lists accept official and inferred Special Rankings", async ()
     const browser = tab(() => Response.json(state(saved)));
     await settle();
     assert.deepEqual(browser.renderCalls.map(({ models }) => models), [saved.models]);
+});
+
+test("an unreachable Worker uses the WTARG backup and recovers the live lists on the same saved version", async () => {
+    const backup = snapshot();
+    Object.assign(backup.models[0].main[0], { name: "Yafan Wang", rank: "SR" });
+    let online = false;
+    const browser = tab(() => {
+        if (!online) throw new TypeError("Network unavailable");
+        return Response.json(state(backup));
+    }, { loadBackup: () => Response.json(backup) });
+
+    await settle();
+    assert.deepEqual(browser.renderCalls.map(({ models }) => models), [backup.models]);
+    assert.match(browser.status.textContent, /Showing backup saved at/);
+    online = true;
+    browser.advance(16000);
+    browser.listeners.focus();
+    await settle();
+    assert.equal(browser.renderCalls.length, 2);
+    assert.match(browser.status.textContent, /Updated and saved at/);
+});
+
+test("the WTARG backup retains only upcoming tournaments after the week rolls over", async () => {
+    const backup = snapshot([{ ...example, id: "ELAPSED", week: "2026-11-09" }, example]);
+    backup.window_start = "2026-11-09";
+    backup.window_end = "2026-12-07";
+    const browser = tab(() => new Response(null, { status: 503 }), { loadBackup: () => Response.json(backup) });
+
+    await settle();
+    assert.deepEqual(browser.renderCalls.map(({ models }) => models), [[example]]);
+    assert.match(browser.status.textContent, /Showing backup saved at/);
 });
 
 test("stale periods and corrupt player data preserve the current page; a valid empty calendar is rendered", async () => {
