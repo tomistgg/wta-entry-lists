@@ -74,6 +74,7 @@ function tab(handler, { view = null, loadModule, loadBackup = () => new Response
             requests.push({ url, options });
             if (url === "https://wtarg.com/data/wta-entry-lists.json") {
                 assert.equal(options.method, "GET");
+                assert.equal(options.cache, "no-store");
                 return loadBackup();
             }
             assert.equal(new URL(url).searchParams.get("history"), "1", "the current client requests imported history");
@@ -225,6 +226,22 @@ test("an unreachable Worker uses the WTARG backup and recovers the live lists on
     await settle();
     assert.equal(browser.renderCalls.length, 2);
     assert.match(browser.status.textContent, /Updated and saved at/);
+});
+
+test("Refresh rechecks the published backup while the Worker is unreachable", async () => {
+    let backup = snapshot();
+    const browser = tab(method => {
+        assert.equal(method, "GET");
+        throw new TypeError("Network unavailable");
+    }, { loadBackup: () => Response.json(backup) });
+
+    await settle();
+    backup = snapshot([example], "2026-11-11T09:59:01Z");
+    backup.saved_at = "2026-11-11T09:59:02Z";
+    backup.models[0].main[0].rank = "SR";
+    await browser.button.click();
+    assert.equal(browser.renderCalls.at(-1).models[0].main[0].rank, "SR");
+    assert.ok(browser.requests.every(({ options }) => options.method === "GET"));
 });
 
 test("the WTARG backup retains only upcoming tournaments after the week rolls over", async () => {

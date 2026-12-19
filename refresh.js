@@ -207,7 +207,7 @@
 
     async function readBackup() {
         if (!module || displayedAt && !displayingBackup || !(await module).BASE.startsWith("https:")) return null;
-        const response = await fetch(backupURL, { method: "GET", signal: AbortSignal.timeout(6000) });
+        const response = await fetch(backupURL, { method: "GET", cache: "no-store", signal: AbortSignal.timeout(6000) });
         if (!response.ok) return null;
         return applySnapshot(await response.json(), true);
     }
@@ -232,7 +232,7 @@
         if (resume) await refreshShared(true);
     }
 
-    button.addEventListener("click", () => refreshShared());
+    button.addEventListener("click", () => displayingBackup ? checkSaved() : refreshShared());
     window.setInterval(updateButton, 1000);
     window.addEventListener("focus", () => {
         if (Date.now() - lastChecked > 15000) void checkSaved();
