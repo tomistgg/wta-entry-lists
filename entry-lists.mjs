@@ -34,6 +34,9 @@ function drawTable(players, available, countryCodes) {
             row.dataset.playerId = player.id;
             [start + offset + 1, player.name, player.country, player.rank ?? "-"].forEach((value, index) => {
                 const cell = element("td", "", value);
+                if (index === 3 && value === "SR") {
+                    cell.title = player.special_ranking === "inferred" ? "Inferred Special Ranking" : "Special Ranking";
+                }
                 const iso2 = index === 2 ? countryCodes[player.country] : null;
                 if (iso2 && /^[A-Z]{2}$/.test(iso2)) {
                     const flag = element("img", "country-flag");
