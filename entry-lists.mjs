@@ -68,7 +68,7 @@ function changeHistory(events = []) {
         date.title = event.id.startsWith("legacy:") ? "Recorded on " + event.date + " (date only)" : event.at;
         description.style.textAlign = "left";
         description.style.paddingLeft = "20px";
-        description.append(element("strong", "", event.name.toUpperCase()),
+        description.append(element("strong", "", event.name),
             ` ${event.action} ${event.action === "added" ? "to" : "from"} ${event.draw === "main" ? "Main Draw" : "Qualifying"}`);
         row.append(date, description);
         return { row, time: Date.parse(event.at) };

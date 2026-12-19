@@ -5,6 +5,8 @@ shell, styles, fonts, images, and JavaScript. Opening the site loads the saved t
 Main Draw and Qualifying lists, singles entry rankings, and Changes from Cloudflare D1.
 Starting with the 2027 season, tournaments through the Australian Open use the ranking
 published after the previous WTA Finals for both draws. Later events use their entry-deadline rankings.
+The shared Worker looks up display names by WTA player ID in WTARG's player alias registry.
+The site displays the saved names in both draws and in Changes.
 There is no Python scraper, scheduled GitHub data workflow, or generated tournament HTML.
 
 The menu's **Refresh** button asks `https://tennis-wta-api.schiter-tomas.workers.dev` to fetch

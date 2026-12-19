@@ -57,17 +57,18 @@ const event = extra => ({ id: "event-1", at: "2026-11-11T10:32:00Z", date: "2026
 test.before(() => { globalThis.document = { createElement: tag => new Node(tag) }; });
 test.after(() => { delete globalThis.document; });
 
-test("D1 Changes replace old DOM data and stay stable on repeated updates", () => {
+test("D1 Changes preserve registry capitalization and stay stable on repeated updates", () => {
     const { content, view } = fixture([
         ["2026-11-11", "STALE PLAYER removed from Main Draw"],
     ]);
-    const model = { id: "EVENT", changes: [event(), event({ id: "legacy:record-1", player_id: null,
+    const model = { id: "EVENT", changes: [event({ name: "Yafan Wang" }), event({ id: "legacy:record-1", player_id: null,
         name: "Another Player", action: "added", draw: "qualifying", date: "2026-11-10", at: "2026-11-10T00:00:00.000Z" })] };
     updateEntryChanges([model], content);
     let rows = view.querySelectorAll("tbody tr");
     assert.equal(rows.length, 2);
     assert.equal(rows[0].dataset.changeId, "event-1");
-    assert.match(rows[1].textContent, /ANOTHER PLAYER added to Qualifying/);
+    assert.equal(rows[0].querySelector("strong").textContent, "Yafan Wang");
+    assert.match(rows[1].textContent, /Another Player added to Qualifying/);
     updateEntryChanges([model], content);
     rows = view.querySelectorAll("tbody tr");
     assert.equal(rows.length, 2);
@@ -82,7 +83,7 @@ test("distinct D1 events remain distinct and player names are inserted as text, 
     const rows = view.querySelectorAll("tbody tr");
     assert.equal(rows.length, 2);
     assert.equal(rows[0].dataset.changeId, "late");
-    assert.match(rows[0].querySelector("strong").textContent, /<IMG SRC=X ONERROR=/);
+    assert.equal(rows[0].querySelector("strong").textContent, name);
     assert.equal(view.querySelectorAll("img").length, 0);
 });
 
