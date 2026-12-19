@@ -193,6 +193,16 @@ test("retention removes expired tournaments even when WTA freshness timestamps h
     assert.equal(browser.historyCalls.length, 0);
 });
 
+test("saved entry lists accept official and inferred Special Rankings", async () => {
+    const saved = snapshot();
+    const model = saved.models[0];
+    Object.assign(model.main[0], { rank: "SR", special_ranking: "official" });
+    Object.assign(model.qualifying[0], { rank: "SR", special_ranking: "inferred" });
+    const browser = tab(() => Response.json(state(saved)));
+    await settle();
+    assert.deepEqual(browser.renderCalls.map(({ models }) => models), [saved.models]);
+});
+
 test("stale periods and corrupt player data preserve the current page; a valid empty calendar is rendered", async () => {
     const stale = snapshot();
     stale.window_start = "2026-11-09";
