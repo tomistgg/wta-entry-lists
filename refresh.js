@@ -83,7 +83,7 @@
                 for (const player of draw) {
                     if (!player || typeof player.id !== "string" || !/^\d+$/.test(player.id) || players.has(player.id) ||
                         typeof player.name !== "string" || !player.name.trim() || typeof player.country !== "string" ||
-                        !(player.rank === null || Number.isInteger(player.rank) && player.rank > 0)) {
+                        !(player.rank === null || player.rank === "SR" || Number.isInteger(player.rank) && player.rank > 0)) {
                         throw new Error("Invalid saved player");
                     }
                     players.add(player.id);
