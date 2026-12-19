@@ -7,8 +7,10 @@
     const content = document.querySelector(".main-content");
     const initialNote = document.getElementById("entry-state");
     const initialMenu = document.getElementById("menu-state");
+    const backupURL = "https://wtarg.com/data/wta-entry-lists.json";
     let displayedAt = 0;
     let displayedWindow = "";
+    let displayingBackup = false;
     let savedAt = 0;
     let nextRefresh = 0;
     let pending = false;
@@ -39,7 +41,14 @@
         if (initialMenu) initialMenu.textContent = "";
     }
 
-    function validateSnapshot(snapshot, live) {
+    function upcomingWindowStart(live) {
+        const parts = Object.fromEntries(new Intl.DateTimeFormat("en", {
+            timeZone: "Europe/Madrid", year: "numeric", month: "2-digit", day: "2-digit",
+        }).formatToParts(new Date()).map(part => [part.type, part.value]));
+        return live.addDays(live.monday(`${parts.year}-${parts.month}-${parts.day}`), 7);
+    }
+
+    function validateSnapshot(snapshot, live, start, backup) {
         if (!snapshot || snapshot.schema_version !== 1 || !Array.isArray(snapshot.models) ||
             typeof snapshot.fetched_at !== "string" || typeof snapshot.saved_at !== "string" ||
             !Number.isFinite(Date.parse(snapshot.fetched_at)) || !Number.isFinite(Date.parse(snapshot.saved_at)) ||
@@ -47,11 +56,10 @@
             !validDate(snapshot.window_start) || !validDate(snapshot.window_end)) {
             throw new Error("Invalid saved entry lists");
         }
-        const parts = Object.fromEntries(new Intl.DateTimeFormat("en", {
-            timeZone: "Europe/Madrid", year: "numeric", month: "2-digit", day: "2-digit",
-        }).formatToParts(new Date()).map(part => [part.type, part.value]));
-        const start = live.addDays(live.monday(`${parts.year}-${parts.month}-${parts.day}`), 7);
-        if (snapshot.window_start !== start || snapshot.window_end !== live.addDays(start, 28)) return false;
+        if (snapshot.window_end !== live.addDays(snapshot.window_start, 28) ||
+            (backup ? start < snapshot.window_start || start >= snapshot.window_end : snapshot.window_start !== start)) {
+            return false;
+        }
         const ids = new Set();
         for (const model of snapshot.models) {
             if (!model || typeof model.id !== "string" || !model.id || ids.has(model.id) ||
@@ -111,14 +119,15 @@
         }
     }
 
-    async function applySnapshot(snapshot) {
+    async function applySnapshot(snapshot, backup = false) {
         if (snapshot === null) {
             const message = "No entry lists have been saved yet. Click Refresh to fetch and save them.";
             showInitial(message);
             return message;
         }
         const live = await entryModule();
-        if (!validateSnapshot(snapshot, live)) {
+        const start = upcomingWindowStart(live);
+        if (!validateSnapshot(snapshot, live, start, backup)) {
             const message = "Saved lists cover an earlier period. Click Refresh for the upcoming tournaments.";
             showInitial(message);
             return message;
@@ -126,16 +135,17 @@
         const fetchedAt = Date.parse(snapshot.fetched_at);
         const historyAt = Date.parse(snapshot.saved_at);
         if (fetchedAt > displayedAt || fetchedAt === displayedAt && historyAt >= savedAt &&
-            snapshot.window_start !== displayedWindow) {
-            renderModels(live, snapshot.models);
+            (start !== displayedWindow || displayingBackup && !backup)) {
+            renderModels(live, backup ? snapshot.models.filter(model => model.week >= start) : snapshot.models);
             displayedAt = fetchedAt;
-            displayedWindow = snapshot.window_start;
+            displayedWindow = start;
             savedAt = historyAt;
+            displayingBackup = backup;
         } else if (fetchedAt === displayedAt && historyAt > savedAt) {
-            live.updateEntryChanges(snapshot.models, content);
+            live.updateEntryChanges(snapshot.models.filter(model => model.week >= start), content);
             savedAt = historyAt;
         }
-        return "Updated and saved at " + new Date(savedAt).toLocaleString([], {
+        return (displayingBackup ? "Showing backup saved at " : "Updated and saved at ") + new Date(savedAt).toLocaleString([], {
             month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
         }) + ".";
     }
@@ -155,7 +165,7 @@
     async function requestState(method) {
         const live = await entryModule();
         const response = await fetch(live.BASE + "/entry-lists" + (method === "POST" ? "/refresh" : "") + "?history=1", {
-            method, cache: "no-store", signal: AbortSignal.timeout(method === "POST" ? 90000 : 20000),
+            method, cache: "no-store", signal: AbortSignal.timeout(method === "POST" ? 90000 : 6000),
         });
         const state = await response.json();
         if (!state || typeof state !== "object") throw new Error("Invalid shared update");
@@ -195,6 +205,13 @@
         }
     }
 
+    async function readBackup() {
+        if (!module || displayedAt && !displayingBackup || !(await module).BASE.startsWith("https:")) return null;
+        const response = await fetch(backupURL, { method: "GET", signal: AbortSignal.timeout(6000) });
+        if (!response.ok) return null;
+        return applySnapshot(await response.json(), true);
+    }
+
     async function checkSaved() {
         if (pending || checking) return;
         checking = true;
@@ -203,8 +220,9 @@
         try {
             resume = (await requestState("GET")).refreshing;
         } catch {
-            status.textContent = displayedAt ? "Saved updates are unavailable. Your current lists are still shown."
-                : "Entry lists could not be loaded. Click Refresh to try again.";
+            status.textContent = await readBackup().catch(() => null) ||
+                (displayedAt ? "Saved updates are unavailable. Your current lists are still shown."
+                    : "Entry lists could not be loaded. Click Refresh to try again.");
             showInitial(status.textContent);
         } finally {
             checking = false;
